@@ -23,10 +23,11 @@ async function ensureInitialAdmin() {
 
   const name = String(process.env.INITIAL_ADMIN_NAME || 'Administrador').trim();
   await runSql(
-    'INSERT INTO usuarios (username, password, role, nome) VALUES (?, ?, ?, ?)',
+    `INSERT INTO usuarios (username, password, role, nome, must_change_password)
+     VALUES (?, ?, ?, ?, 1)`,
     [username, hashPassword(password), 'Admin', name || 'Administrador']
   );
-  console.log(`Administrador inicial ${username} criado.`);
+  console.log('Administrador inicial criado; a senha deverá ser alterada no primeiro acesso.');
 }
 
 async function initialize() {
