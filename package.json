@@ -19,12 +19,13 @@
   "dependencies": {
     "bcryptjs": "^3.0.3",
     "csv-parse": "^7.0.2",
-    "express": "^4.22.2",
+    "express": "^4.22.3",
     "express-session": "^1.17.5",
     "multer": "^2.2.0",
     "sqlite3": "^6.0.1"
   },
   "overrides": {
-    "body-parser": "1.20.8"
+    "body-parser": "1.20.9",
+    "tar": "^8.1.3"
   }
 }
