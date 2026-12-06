@@ -555,13 +555,7 @@ Sem Ollama, o assistente continua funcionando por respostas determinísticas e o
 
 ### Implantação na Vercel
 
-O projeto inclui `vercel.json` e um handler em `api/index.js`. Configure no painel da Vercel:
-
-- `SESSION_SECRET`: segredo aleatório forte e obrigatório.
-- `INITIAL_ADMIN_USERNAME`, `INITIAL_ADMIN_PASSWORD` e `INITIAL_ADMIN_NAME`: opcionais para criar o primeiro administrador na primeira inicialização.
-- `NODE_ENV=production`.
-
-Na implantação, o SQLite usa um diretório temporário da função da Vercel. Dados e sessões podem ser perdidos entre reinicializações ou réplicas. Portanto, esta configuração permite publicar e demonstrar o frontend, mas não representa uma implantação institucional persistente. Para produção, migre o banco e o armazenamento de sessão para um serviço persistente compartilhado.
+O repositório contém um handler serverless em `api/index.js`. Ele usa SQLite no diretório temporário `/tmp/escola.db`, que não fornece persistência confiável entre execuções ou instâncias. Esta configuração serve para validar uma publicação, mas não para dados compartilhados ou institucionais. O uso de um banco remoto persistente, como Turso/libSQL, exige adaptar e validar a camada de acesso e sessões antes de habilitar login online.
 
 ## Segurança, privacidade e acessibilidade
 
