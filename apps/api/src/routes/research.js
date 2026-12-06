@@ -112,9 +112,9 @@ router.post('/surveys', async (req, res) => {
   if (!payload) return apiBadRequest(res, 'As respostas excedem o limite permitido ou não são JSON válido.');
   const key = anonimo ? `survey:${crypto.randomUUID()}` : `mat:${matricula.trim().toLocaleLowerCase('pt-BR')}`;
   try {
-    await runSql('INSERT INTO research_survey (student_key, consent_status, respostas_json, criado_em) VALUES (?, ?, ?, ?)', [key, 'consentido', payload, new Date().toISOString()]);
+    const result = await runSql('INSERT INTO research_survey (student_key, consent_status, respostas_json, criado_em) VALUES (?, ?, ?, ?)', [key, 'consentido', payload, new Date().toISOString()]);
     await logActivity(req, 'Registro de survey', 'Resposta de pesquisa registrada com consentimento.', 1);
-    return apiCreated(res, { id: (await getSql('SELECT last_insert_rowid() AS id'))?.id }, 'Resposta armazenada com consentimento.');
+    return apiCreated(res, { id: result.lastID }, 'Resposta armazenada com consentimento.');
   } catch (error) { console.error('Erro ao registrar survey:', error); return apiServerError(res); }
 });
 

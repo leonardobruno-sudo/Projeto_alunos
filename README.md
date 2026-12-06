@@ -1,10 +1,10 @@
 # SGAC — Sistema de Gerenciamento de Alunos Cotistas
 
-O SGAC é uma aplicação web para acompanhar estudantes cotistas com segurança e clareza. Ele reúne cadastro, desempenho acadêmico, boletim, estatísticas, diário de turma, calendário, documentos e um assistente de consulta. A interface é React com TypeScript; a API é Node.js com Express; os dados ficam em um banco SQLite local.
+O SGAC é uma aplicação web para acompanhar estudantes cotistas com segurança e clareza. Ele reúne cadastro, desempenho acadêmico, boletim, estatísticas, diário de turma, calendário, documentos e um assistente de consulta. A interface é React com TypeScript; a API é Node.js com Express; os dados usam SQLite/libSQL localmente ou Turso/libSQL remoto, ambos compatíveis com SQLite.
 
 Em termos simples: cada pessoa entra com sua própria conta, vê somente aquilo que pode ver e encontra as informações acadêmicas organizadas para seu papel. O navegador nunca acessa o banco diretamente. Toda consulta ou alteração passa pela API, que confere a sessão e as permissões antes de responder.
 
-> Situação importante: o SGAC é inspirado em fluxos acadêmicos como os do SUAP, mas não possui integração automática ou login compartilhado com o SUAP. Os dados são mantidos no banco SQLite da própria instalação.
+> Situação importante: o SGAC é inspirado em fluxos acadêmicos como os do SUAP, mas não possui integração automática ou login compartilhado com o SUAP. Configure o mesmo banco Turso em desenvolvimento local e na Vercel para compartilhar os dados.
 
 ## Sumário
 
@@ -533,7 +533,9 @@ O Vite encaminha chamadas iniciadas por /api para http://localhost:3000 durante 
 
 | Variável | Uso |
 | --- | --- |
-| DATABASE_PATH | Caminho absoluto alternativo do arquivo SQLite |
+| DATABASE_PATH | Caminho alternativo do SQLite local, quando o modo Turso não estiver configurado |
+| TURSO_DATABASE_URL | URL `libsql://...` do banco compartilhado (configure junto com o token) |
+| TURSO_AUTH_TOKEN | Token de acesso ao banco Turso; não o versione |
 | PORT | Porta preferencial do Express; o padrão é 3000 |
 | NODE_ENV | Use production em ambiente produtivo |
 | SESSION_SECRET | Obrigatória em produção; protege a sessão |
@@ -555,7 +557,9 @@ Sem Ollama, o assistente continua funcionando por respostas determinísticas e o
 
 ### Implantação na Vercel
 
-O repositório contém um handler serverless em `api/index.js`. Ele usa SQLite no diretório temporário `/tmp/escola.db`, que não fornece persistência confiável entre execuções ou instâncias. Esta configuração serve para validar uma publicação, mas não para dados compartilhados ou institucionais. O uso de um banco remoto persistente, como Turso/libSQL, exige adaptar e validar a camada de acesso e sessões antes de habilitar login online.
+O repositório contém um handler serverless em `api/index.js` e usa `@libsql/client` sem addons SQLite nativos. Para habilitar persistência online, crie um banco Turso/libSQL e configure `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN` e `SESSION_SECRET` na Vercel (Production e Preview). Em execução local, crie um arquivo `.env` não versionado com o mesmo URL/token para usar exatamente o mesmo banco online. Se essas duas variáveis Turso estiverem ausentes em desenvolvimento, o sistema usa um arquivo SQLite local; em produção, a inicialização falha claramente sem as credenciais remotas.
+
+Para preservar os cadastros já existentes, exporte/import o banco local para o Turso antes de apontar os usuários ao banco remoto. Faça a importação uma única vez para um banco de destino vazio, usando a CLI oficial Turso (`turso db import database/escola.db <nome-do-banco>`). Confira o conteúdo e mantenha um backup antes da migração. A funcionalidade de backup por endpoint está disponível apenas no modo SQLite local; o backup remoto deve ser gerenciado pelo provedor.
 
 ## Segurança, privacidade e acessibilidade
 
@@ -567,7 +571,7 @@ O repositório contém um handler serverless em `api/index.js`. Ele usa SQLite n
 - A fotografia de perfil é privada e exige sessão autenticada para leitura, atualização ou remoção.
 - A API confere papel, curso, turma, disciplina, matrícula em diário e identidade do professor no servidor.
 - O assistente trabalha somente em modo leitura e recebe um conjunto reduzido de campos.
-- O banco SQLite, backups, fotos e sessões locais ficam fora do Git.
+- Arquivos SQLite, backups locais, fotos e segredos ficam fora do Git.
 
 Em produção, use HTTPS, defina uma SESSION_SECRET forte e mantenha o servidor em ambiente protegido. O sistema não substitui políticas institucionais de LGPD, controle de acesso físico, backup externo ou gestão de incidentes.
 

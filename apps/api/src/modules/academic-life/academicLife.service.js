@@ -563,7 +563,10 @@ async function updateCalendar(user, calendarId, input) {
 async function deleteCalendar(user, calendarId) {
   const calendar = await getCalendar(calendarId);
   if (!canManageCalendarScope(user, calendar)) throw forbidden('Você não pode excluir este calendário.');
-  await runSql('DELETE FROM calendarios_academicos WHERE id = ?', [calendar.id]);
+  await withImmediateTransaction(async () => {
+    await runSql('DELETE FROM eventos_academicos WHERE calendario_id = ?', [calendar.id]);
+    await runSql('DELETE FROM calendarios_academicos WHERE id = ?', [calendar.id]);
+  });
 }
 
 async function listCalendarEvents(user, calendarId) {
@@ -860,7 +863,10 @@ async function deleteLesson(user, lessonId) {
   const diary = await getDiary(lesson.diario_id);
   if (!canManageDiaryScope(user, diary)) throw forbidden('Você não pode excluir esta aula.');
   if (diary.status !== 'aberto') throw badRequest('Não é possível excluir aula em diário fechado.');
-  await runSql('DELETE FROM aulas_diario WHERE id = ?', [lesson.id]);
+  await withImmediateTransaction(async () => {
+    await runSql('DELETE FROM frequencias_aula WHERE aula_id = ?', [lesson.id]);
+    await runSql('DELETE FROM aulas_diario WHERE id = ?', [lesson.id]);
+  });
 }
 
 async function setAttendance(user, lessonId, matriculaInput, input) {
@@ -938,7 +944,10 @@ async function deleteAssessment(user, assessmentId) {
   const diary = await getDiary(assessment.diario_id);
   if (!canManageDiaryScope(user, diary)) throw forbidden('Você não pode excluir esta avaliação.');
   if (diary.status !== 'aberto') throw badRequest('Não é possível excluir avaliação em diário fechado.');
-  await runSql('DELETE FROM avaliacoes_diario WHERE id = ?', [assessment.id]);
+  await withImmediateTransaction(async () => {
+    await runSql('DELETE FROM notas_avaliacao WHERE avaliacao_id = ?', [assessment.id]);
+    await runSql('DELETE FROM avaliacoes_diario WHERE id = ?', [assessment.id]);
+  });
 }
 
 async function setGrade(user, assessmentId, matriculaInput, input) {

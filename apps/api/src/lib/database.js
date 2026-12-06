@@ -9,7 +9,7 @@
  * e consultas de alunos que respeitam o perfil e o curso da sessão.
  * As páginas React nunca usam este módulo diretamente: elas passam pela API.
  */
-const sqlite3 = require('sqlite3').verbose();
+const { AsyncLocalStorage } = require('node:async_hooks');
 const path = require('path');
 const fs = require('fs');
 const { subjects, periods } = require('./constants');
@@ -29,40 +29,71 @@ const { setupResearchSchema } = require('../modules/research/researchSchema');
 const dbPath = process.env.DATABASE_PATH
   ? path.resolve(process.env.DATABASE_PATH)
   : path.join(__dirname, '..', '..', '..', '..', 'database', 'escola.db');
-fs.mkdirSync(path.dirname(dbPath), { recursive: true });
-const db = new sqlite3.Database(dbPath, (err) => {
-  if (err) {
-    console.error('Erro ao abrir banco:', err.message);
-  } else {
-    console.log('Conectado ao banco de dados SQLite.');
+const remoteDatabaseUrl = process.env.TURSO_DATABASE_URL;
+const remoteDatabaseToken = process.env.TURSO_AUTH_TOKEN;
+const transactionContext = new AsyncLocalStorage();
+
+if (Boolean(remoteDatabaseUrl) !== Boolean(remoteDatabaseToken)) {
+  throw new Error('Configure TURSO_DATABASE_URL e TURSO_AUTH_TOKEN juntos.');
+}
+if (process.env.NODE_ENV === 'production' && !remoteDatabaseUrl) {
+  throw new Error('TURSO_DATABASE_URL e TURSO_AUTH_TOKEN são obrigatórios em produção.');
+}
+
+let client;
+let db;
+if (remoteDatabaseUrl) {
+  // O subpath /web usa HTTP e não carrega addons nativos no runtime Vercel.
+  const { createClient } = require('@libsql/client/web');
+  client = createClient({ url: remoteDatabaseUrl, authToken: remoteDatabaseToken });
+  console.log('Conectado ao banco remoto libSQL/Turso.');
+} else {
+  // Backend local preserva o driver SQLite do desktop; a Vercel nunca o carrega.
+  fs.mkdirSync(path.dirname(dbPath), { recursive: true });
+  const sqlite3 = require('sqlite3');
+  db = new sqlite3.Database(dbPath);
+  console.log('Conectado ao banco local SQLite/libSQL.');
+}
+
+async function executeSql(sql, params = []) {
+  const normalizedParams = params.map((value) => value === undefined ? null : value);
+  const transaction = transactionContext.getStore()?.transaction;
+  if (transaction) return transaction.execute({ sql, args: normalizedParams });
+  if (client) return client.execute({ sql, args: normalizedParams });
+  return new Promise((resolve, reject) => {
+    const statement = sql.trimStart().slice(0, 6).toUpperCase();
+    if (statement.startsWith('SELECT') || statement.startsWith('PRAGMA') || statement.startsWith('WITH')) {
+      db.all(sql, normalizedParams, (error, rows) => error ? reject(error) : resolve({ rows: rows || [] }));
+      return;
+    }
+    db.run(sql, normalizedParams, function onRun(error) {
+      if (error) return reject(error);
+      resolve({ lastInsertRowid: this.lastID, rowsAffected: this.changes });
+    });
+  });
+}
+
+async function runSql(sql, params = []) {
+  // The legacy sqlite3 driver treated undefined placeholders as NULL; libSQL
+  // validates parameter values strictly, so preserve the prior behavior here.
+  const result = await executeSql(sql, params);
+  return {
+    lastID: result.lastInsertRowid === undefined ? undefined : Number(result.lastInsertRowid),
+    changes: result.rowsAffected || 0
+  };
+}
+
+async function getSql(sql, params = []) {
+  if (!client && !transactionContext.getStore()?.transaction) {
+    return new Promise((resolve, reject) => db.get(sql, params.map((value) => value === undefined ? null : value), (error, row) => error ? reject(error) : resolve(row)));
   }
-});
-
-function runSql(sql, params = []) {
-  return new Promise((resolve, reject) => {
-    db.run(sql, params, function (err) {
-      if (err) return reject(err);
-      resolve(this);
-    });
-  });
+  const result = await executeSql(sql, params);
+  return result.rows[0] ? { ...result.rows[0] } : undefined;
 }
 
-function getSql(sql, params = []) {
-  return new Promise((resolve, reject) => {
-    db.get(sql, params, (err, row) => {
-      if (err) return reject(err);
-      resolve(row);
-    });
-  });
-}
-
-function allSql(sql, params = []) {
-  return new Promise((resolve, reject) => {
-    db.all(sql, params, (err, rows) => {
-      if (err) return reject(err);
-      resolve(rows || []);
-    });
-  });
+async function allSql(sql, params = []) {
+  const result = await executeSql(sql, params);
+  return result.rows.map((row) => ({ ...row }));
 }
 
 function ensureColumns(tableName, columns) {
@@ -70,10 +101,9 @@ function ensureColumns(tableName, columns) {
     const existingColumns = new Set(rows.map((row) => row.name));
     const missingColumns = columns.filter((column) => !existingColumns.has(column.name));
     if (missingColumns.length === 0) return null;
-    const statements = missingColumns.map((column) => `ALTER TABLE ${tableName} ADD COLUMN ${column.name} ${column.definition}`);
-    return new Promise((resolve, reject) => {
-      db.exec(statements.join('; '), (err) => (err ? reject(err) : resolve()));
-    });
+    return missingColumns.reduce((promise, column) => promise.then(() => runSql(
+      `ALTER TABLE ${tableName} ADD COLUMN ${column.name} ${column.definition}`
+    )), Promise.resolve());
   });
 }
 
@@ -668,8 +698,7 @@ async function saveAcademicHistoryPeriod(periodIndex, savedBy, { overwrite = fal
   let periodAlreadySaved = false;
   let savedAt = null;
 
-  await runSql('BEGIN IMMEDIATE');
-  try {
+  return withImmediateTransaction(async () => {
     const students = await allSql('SELECT * FROM alunos ORDER BY matricula');
     const existingRows = await allSql(
       'SELECT matricula FROM historico_academico WHERE periodo = ?',
@@ -705,35 +734,36 @@ async function saveAcademicHistoryPeriod(periodIndex, savedBy, { overwrite = fal
         else created += 1;
       }
     }
-    await runSql('COMMIT');
-  } catch (error) {
-    try {
-      await runSql('ROLLBACK');
-    } catch (_rollbackError) {
-      // A mensagem original do banco é mais útil para quem chamou esta função.
-    }
-    throw error;
-  }
-
-  return {
-    periodIndex,
-    totalStudents,
-    created,
-    updated,
-    unchanged,
-    savedAt,
-    periodAlreadySaved,
-    requiresOverwrite: periodAlreadySaved && !overwrite
-  };
+    return {
+      periodIndex,
+      totalStudents,
+      created,
+      updated,
+      unchanged,
+      savedAt,
+      periodAlreadySaved,
+      requiresOverwrite: periodAlreadySaved && !overwrite
+    };
+  });
 }
 
-function deleteStudentByMatricula(matricula) {
+async function deleteStudentByMatricula(matricula) {
   const normalizedMatricula = normalizeMatricula(matricula);
-  if (!normalizedMatricula) return Promise.resolve(null);
-  return runSql(
-    'DELETE FROM alunos WHERE lower(trim(matricula)) = lower(trim(?))',
-    [normalizedMatricula]
-  );
+  if (!normalizedMatricula) return null;
+  return withImmediateTransaction(async () => {
+    const student = await getSql(
+      'SELECT matricula FROM alunos WHERE lower(trim(matricula)) = lower(trim(?))',
+      [normalizedMatricula]
+    );
+    if (!student) return { changes: 0 };
+
+    await runSql('DELETE FROM frequencias_aula WHERE lower(trim(matricula)) = lower(trim(?))', [student.matricula]);
+    await runSql('DELETE FROM notas_avaliacao WHERE lower(trim(matricula)) = lower(trim(?))', [student.matricula]);
+    await runSql('DELETE FROM matriculas_diario WHERE lower(trim(matricula)) = lower(trim(?))', [student.matricula]);
+    await runSql('DELETE FROM requerimentos_academicos WHERE lower(trim(matricula)) = lower(trim(?))', [student.matricula]);
+    await runSql('DELETE FROM documentos_academicos WHERE lower(trim(matricula)) = lower(trim(?))', [student.matricula]);
+    return runSql('DELETE FROM alunos WHERE matricula = ?', [student.matricula]);
+  });
 }
 
 function updateStudentFields(matricula, updates) {
@@ -993,22 +1023,29 @@ async function markLegacyStudentAccountsForPasswordChange() {
   return marked;
 }
 
-async function rollbackTransaction() {
-  try {
-    await runSql('ROLLBACK');
-  } catch (_error) {
-    // Uma falha na confirmação pode já ter encerrado a transação.
-  }
-}
-
 async function withImmediateTransaction(action) {
-  await runSql('BEGIN IMMEDIATE');
+  if (!client) {
+    await runSql('BEGIN IMMEDIATE');
+    try {
+      const result = await action();
+      await runSql('COMMIT');
+      return result;
+    } catch (error) {
+      try { await runSql('ROLLBACK'); } catch (_rollbackError) { /* Preserve original error. */ }
+      throw error;
+    }
+  }
+  const transaction = await client.transaction('write');
   try {
-    const result = await action();
-    await runSql('COMMIT');
+    const result = await transactionContext.run({ transaction }, action);
+    await transaction.commit();
     return result;
   } catch (error) {
-    await rollbackTransaction();
+    try {
+      await transaction.rollback();
+    } catch (_rollbackError) {
+      // Mantém a falha original para quem chamou a transação.
+    }
     throw error;
   }
 }
@@ -1123,6 +1160,20 @@ async function deleteStaffUserById(userId) {
     if (!user) return { deleted: false, reason: 'not_found' };
     if (!['Professor', 'Coordenador', 'Diretor'].includes(user.role)) {
       return { deleted: false, reason: 'protected' };
+    }
+
+    for (const table of ['calendarios_academicos', 'diarios_turma', 'eventos_academicos',
+      'matriculas_diario', 'aulas_diario', 'frequencias_aula', 'avaliacoes_diario',
+      'notas_avaliacao', 'requerimentos_academicos', 'documentos_academicos']) {
+      const column = table === 'diarios_turma' ? 'professor_usuario_id'
+        : table === 'matriculas_diario' ? 'matriculado_por'
+        : table === 'requerimentos_academicos' ? 'atualizado_por'
+          : table === 'frequencias_aula' ? 'registrado_por'
+            : table === 'notas_avaliacao' ? 'lancado_por'
+              : table === 'documentos_academicos' ? 'criado_por'
+                : 'criado_por';
+      const exists = await getSql(`SELECT 1 AS present FROM sqlite_master WHERE type = 'table' AND name = ?`, [table]);
+      if (exists) await runSql(`UPDATE ${table} SET ${column} = NULL WHERE ${column} = ?`, [normalizedUserId]);
     }
 
     const result = await runSql(
@@ -1517,6 +1568,7 @@ async function fetchHistoricalStudents(req, periodIndex) {
 }
 
 async function setupDatabase() {
+  if (!client) await runSql('PRAGMA foreign_keys = ON');
   await setupResearchSchema(runSql);
   await runSql(`CREATE TABLE IF NOT EXISTS alunos (
       matricula TEXT PRIMARY KEY,
@@ -1729,19 +1781,24 @@ async function getVisibleStudentByMatricula(user, matricula, periodIndex = 0, op
 }
 
 function backupDatabase(callback) {
-  const backupPath = `${dbPath}.backup`;
-  fs.copyFile(dbPath, backupPath, (err) => {
-    if (err) {
-      console.error('Erro ao criar backup do banco de dados:', err.message);
-    } else {
-      console.log('Backup do banco de dados criado em', backupPath);
+  const createBackup = async () => {
+    if (remoteDatabaseUrl) {
+      throw new Error('O backup do banco remoto deve ser feito pelo painel/CLI do provedor; cópias locais não incluem os dados remotos.');
     }
-    if (callback) callback(err);
-  });
+    if (client) await client.execute(`VACUUM INTO '${dbPath.replace(/'/g, "''")}.backup'`);
+    else await new Promise((resolve, reject) => db.run(`VACUUM INTO '${dbPath.replace(/'/g, "''")}.backup'`, (error) => error ? reject(error) : resolve()));
+  };
+  createBackup().then(() => callback?.(null), (error) => callback?.(error));
 }
 
+// Pequena compatibilidade para scripts e testes antigos que só fecham o driver.
+const databaseHandle = db || { close: (callback) => {
+  try { client.close(); callback?.(null); } catch (error) { callback?.(error); }
+} };
+
 module.exports = {
-  db,
+  db: databaseHandle,
+  closeDatabase: () => new Promise((resolve, reject) => databaseHandle.close((error) => error ? reject(error) : resolve())),
   runSql,
   getSql,
   allSql,

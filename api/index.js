@@ -1,5 +1,3 @@
-process.env.DATABASE_PATH = process.env.DATABASE_PATH || '/tmp/escola.db';
-
 const app = require('../apps/api/src/server');
 const { getSql, runSql } = require('../apps/api/src/lib/database');
 const { hashPassword } = require('../apps/api/src/lib/utils');

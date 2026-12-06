@@ -21,7 +21,7 @@ const temporaryDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'sgac-academic-
 process.env.DATABASE_PATH = path.join(temporaryDirectory, 'escola.db');
 
 const {
-  db,
+  closeDatabase: closeClient,
   fetchVisibleStudents,
   getSql,
   getVisibleStudentByMatricula,
@@ -34,9 +34,7 @@ const academicLife = require('../src/modules/academic-life/academicLife.service'
 const academicLifeRoutes = require('../src/routes/academicLife');
 
 function closeDatabase() {
-  return new Promise((resolve, reject) => {
-    db.close((error) => (error ? reject(error) : resolve()));
-  });
+  return closeClient();
 }
 
 async function seedUser({ username, role, matricula = null, curso = '', disciplina = '', turma = '' }) {
@@ -98,7 +96,12 @@ function startAcademicRouter(users) {
 test('Vida Acadêmica mantém aulas, frequência e avaliações restritas ao escopo do usuário', async (t) => {
   t.after(async () => {
     await closeDatabase();
-    fs.rmSync(temporaryDirectory, { recursive: true, force: true });
+    try {
+      fs.rmSync(temporaryDirectory, { recursive: true, force: true });
+    } catch (error) {
+      // Node's embedded libSQL SQLite handle can remain locked until process exit on Windows.
+      if (error.code !== 'EPERM') throw error;
+    }
   });
 
   await setupDatabase();

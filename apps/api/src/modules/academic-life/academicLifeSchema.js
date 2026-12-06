@@ -22,10 +22,8 @@ async function ensureAcademicColumn(allSql, runSql, tableName, column) {
 }
 
 async function setupAcademicLifeSchema(runSql, allSql) {
-  // O SQLite só aplica chaves estrangeiras declaradas quando esta configuração
-  // está ativa. As tabelas antigas não dependem de exclusão em cascata, portanto
-  // podemos ativá-la antes de criar novos registros relacionados.
-  await runSql('PRAGMA foreign_keys = ON');
+  // Integridade referencial e exclusões em cascata são aplicadas explicitamente
+  // no serviço para funcionar também quando o banco remoto usa HTTP sem sessão.
 
   await runSql(`CREATE TABLE IF NOT EXISTS calendarios_academicos (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
