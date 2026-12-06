@@ -559,7 +559,7 @@ Sem Ollama, o assistente continua funcionando por respostas determinísticas e o
 
 O repositório contém um handler serverless em `api/index.js` e usa `@libsql/client` sem addons SQLite nativos. Para habilitar persistência online, crie um banco Turso/libSQL e configure `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN` e `SESSION_SECRET` na Vercel (Production e Preview). Em execução local, crie um arquivo `.env` não versionado com o mesmo URL/token para usar exatamente o mesmo banco online. Se essas duas variáveis Turso estiverem ausentes em desenvolvimento, o sistema usa um arquivo SQLite local; em produção, a inicialização falha claramente sem as credenciais remotas.
 
-Para preservar os cadastros já existentes, exporte/import o banco local para o Turso antes de apontar os usuários ao banco remoto. Faça a importação uma única vez para um banco de destino vazio, usando a CLI oficial Turso (`turso db import database/escola.db <nome-do-banco>`). Confira o conteúdo e mantenha um backup antes da migração. A funcionalidade de backup por endpoint está disponível apenas no modo SQLite local; o backup remoto deve ser gerenciado pelo provedor.
+Para preservar os cadastros já existentes, exporte/import o banco local para o Turso antes de apontar os usuários ao banco remoto. Faça a importação uma única vez para um banco de destino vazio, usando a CLI oficial Turso (`turso db import database/escola.db <nome-do-banco>`). Confira o conteúdo e mantenha um backup antes da migração. O endpoint administrativo gera uma cópia local no modo SQLite e um dump SQL em `/tmp` no modo Turso; para retenção durável, configure também os backups do provedor.
 
 ## Segurança, privacidade e acessibilidade
 

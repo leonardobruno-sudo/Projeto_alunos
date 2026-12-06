@@ -1782,11 +1782,40 @@ async function getVisibleStudentByMatricula(user, matricula, periodIndex = 0, op
 
 function backupDatabase(callback) {
   const createBackup = async () => {
-    if (remoteDatabaseUrl) {
-      throw new Error('O backup do banco remoto deve ser feito pelo painel/CLI do provedor; cópias locais não incluem os dados remotos.');
+    if (!client) {
+      await new Promise((resolve, reject) => fs.copyFile(dbPath, `${dbPath}.backup`, (error) => error ? reject(error) : resolve()));
+      return;
     }
-    if (client) await client.execute(`VACUUM INTO '${dbPath.replace(/'/g, "''")}.backup'`);
-    else await new Promise((resolve, reject) => db.run(`VACUUM INTO '${dbPath.replace(/'/g, "''")}.backup'`, (error) => error ? reject(error) : resolve()));
+
+    const backupPath = path.join('/tmp', `sgac-${Date.now()}.backup.sql`);
+    const schema = await allSql(
+      `SELECT type, name, sql FROM sqlite_master
+       WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%'
+       ORDER BY CASE type WHEN 'table' THEN 0 WHEN 'index' THEN 1 ELSE 2 END, name`
+    );
+    const quoteIdentifier = (value) => `"${String(value).replace(/"/g, '""')}"`;
+    const quoteValue = (value) => {
+      if (value === null || value === undefined) return 'NULL';
+      if (typeof value === 'number') return Number.isFinite(value) ? String(value) : 'NULL';
+      if (typeof value === 'bigint') return String(value);
+      if (Buffer.isBuffer(value) || value instanceof Uint8Array) return `X'${Buffer.from(value).toString('hex')}'`;
+      return `'${String(value).replace(/'/g, "''")}'`;
+    };
+    const statements = ['PRAGMA foreign_keys=OFF;'];
+    for (const item of schema) {
+      statements.push(`${item.sql};`);
+      if (item.type !== 'table') continue;
+      const table = quoteIdentifier(item.name);
+      const rows = await allSql(`SELECT * FROM ${table}`);
+      for (const row of rows) {
+        const columns = Object.keys(row);
+        statements.push(
+          `INSERT INTO ${table} (${columns.map(quoteIdentifier).join(', ')}) VALUES (${columns.map((column) => quoteValue(row[column])).join(', ')});`
+        );
+      }
+    }
+    await fs.promises.writeFile(backupPath, `${statements.join('\n')}\n`, 'utf8');
+    console.log('Backup libSQL criado em', backupPath);
   };
   createBackup().then(() => callback?.(null), (error) => callback?.(error));
 }
