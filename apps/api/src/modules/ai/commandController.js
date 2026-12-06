@@ -240,7 +240,12 @@ function parseSearchCommand(message) {
 function classifyIntent(message) {
   const normalized = normalizeForIntent(message);
 
-  if (hasMutationRequest(normalized)) return { intent: CHAT_INTENTS.MUTATION };
+  // Pedidos de orientação sobre a própria senha são ajuda de navegação, não
+  // pedidos para a assistente executar uma alteração. Outras mutações seguem
+  // bloqueadas antes da classificação do conhecimento.
+  const asksHowToManageOwnPassword = /\b(?:como|onde|ajuda|orienta(?:r|cao|ção)?|passos?\s+para)\b.*\b(?:trocar|alterar|mudar|redefinir|recuperar)\b.*\b(?:minha\s+)?senha\b/.test(normalized) ||
+    /\b(?:trocar|alterar|mudar|redefinir|recuperar)\s+(?:a\s+)?(?:minha\s+)?senha\b/.test(normalized);
+  if (hasMutationRequest(normalized) && !asksHowToManageOwnPassword) return { intent: CHAT_INTENTS.MUTATION };
 
   const search = parseSearchCommand(message);
   if (search) return { intent: CHAT_INTENTS.SEARCH, search };

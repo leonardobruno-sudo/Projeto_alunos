@@ -7,7 +7,7 @@
  * remove registros expirados.
  */
 const session = require('express-session');
-const { db } = require('./database');
+const { runSql, getSql } = require('./database');
 
 const DEFAULT_TTL_MS = 60 * 60 * 1000;
 
@@ -28,51 +28,42 @@ class SqliteSessionStore extends session.Store {
   }
 
   get(sid, callback) {
-    db.get(
-      'SELECT sess FROM sessoes WHERE sid = ? AND expires > ?',
-      [sid, Date.now()],
-      (error, row) => {
-        if (error) return callback(error);
+    getSql('SELECT sess FROM sessoes WHERE sid = ? AND expires > ?', [sid, Date.now()])
+      .then(async (row) => {
         if (!row) return callback(null, null);
-
         try {
           return callback(null, JSON.parse(row.sess));
         } catch (_error) {
-          db.run('DELETE FROM sessoes WHERE sid = ?', [sid], () => {});
+          await runSql('DELETE FROM sessoes WHERE sid = ?', [sid]);
           return callback(null, null);
         }
-      }
-    );
+      })
+      .catch(callback);
   }
 
   set(sid, sessionData, callback = () => {}) {
     const serializedSession = JSON.stringify(sessionData);
     const expires = getExpiry(sessionData, this.ttlMs);
 
-    db.run(
+    runSql(
       'INSERT INTO sessoes (sid, sess, expires) VALUES (?, ?, ?) ' +
       'ON CONFLICT(sid) DO UPDATE SET sess = excluded.sess, expires = excluded.expires',
-      [sid, serializedSession, expires],
-      (error) => {
-        if (error) return callback(error);
-        db.run('DELETE FROM sessoes WHERE expires <= ?', [Date.now()], () => {});
-        return callback(null);
-      }
-    );
+      [sid, serializedSession, expires]
+    ).then(async () => {
+      await runSql('DELETE FROM sessoes WHERE expires <= ?', [Date.now()]);
+      callback(null);
+    }).catch(callback);
   }
 
   destroy(sid, callback = () => {}) {
-    db.run('DELETE FROM sessoes WHERE sid = ?', [sid], (error) => callback(error || null));
+    runSql('DELETE FROM sessoes WHERE sid = ?', [sid]).then(() => callback(null), callback);
   }
 
   touch(sid, sessionData, callback = () => {}) {
     const serializedSession = JSON.stringify(sessionData);
     const expires = getExpiry(sessionData, this.ttlMs);
-    db.run(
-      'UPDATE sessoes SET sess = ?, expires = ? WHERE sid = ?',
-      [serializedSession, expires, sid],
-      (error) => callback(error || null)
-    );
+    runSql('UPDATE sessoes SET sess = ?, expires = ? WHERE sid = ?', [serializedSession, expires, sid])
+      .then(() => callback(null), callback);
   }
 }
 
